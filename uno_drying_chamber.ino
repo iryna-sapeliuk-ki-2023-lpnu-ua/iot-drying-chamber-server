@@ -1,8 +1,7 @@
 #include <SoftwareSerial.h>
 #include <Adafruit_MAX31855.h>
-#define SIM_NO_UART_BRIDGE 1 // 1 = симуляція Mokxi без мосту UART, 0 = реальне залізо (маршрут Б)
-#define SIM_SCENARIO       1   // 1 = сценарій 33 події (3 режими), 0 = реальний датчик MAX31855
-
+#define SIM_NO_UART_BRIDGE 1    
+#define SIM_SCENARIO       1   
 Adafruit_MAX31855 sensor(13, 10, 12);   // CLK, CS, DO
 
 SoftwareSerial esp(6, 7);   // RX = 6, TX = 7
@@ -12,14 +11,10 @@ const char DEVICE_ID[] = "uno1-max31855";
 const float SETPOINT = 60.0, ON_DEV = 5.0, OFF_DEV = 4.0;
 
 #if SIM_SCENARIO
-const unsigned long HOLD = 6000, SEND_EVERY = 2000, RETRY_EVERY = 5000;
-// 33 події: 10 (норма) -> 12 (аварія) -> 11 (відновлення)
+const unsigned long HOLD = 60000, SEND_EVERY = 2000, RETRY_EVERY = 5000;
 const float SCENARIO[] = {
-  // Норма (58.0..62.0 C)
   59.5, 60.0, 60.5, 61.2, 62.0, 61.0, 59.0, 58.5, 60.2, 61.5,
-  // Аварія (> 65.0 C)
   65.5, 66.2, 67.0, 68.4, 69.1, 70.5, 70.0, 69.2, 68.0, 67.5, 66.8, 66.0,
-  // Відновлення (<= 64.0 C для зняття тривоги)
   64.5, 64.0, 63.5, 62.8, 62.0, 61.2, 60.5, 60.0, 59.8, 59.5, 60.1
 };
 const byte SCENARIO_LEN = sizeof(SCENARIO) / sizeof(SCENARIO[0]);
@@ -37,7 +32,6 @@ bool cmdReady = false;
 char body[200];
 char req[320];
 
-// Перевіряє, чи містить command_id лише [A-Za-z0-9_-]
 bool isValidCmdId(const char* id) {
   if (!id || !id[0]) return false;
   for (byte i = 0; id[i]; i++) {
@@ -51,7 +45,6 @@ bool isValidCmdId(const char* id) {
   return true;
 }
 
-// шукає у вхідному потоці команду GET /mute/<id>
 void listen(char c) {
   static const char key[] = "GET /mute/";
   static byte k = 0, n = 0;
@@ -85,7 +78,6 @@ bool waitFor(const char* token, unsigned long timeout) {
   return false;
 }
 
-// Чесна відправка AT-команди: повертає реальний результат очікування "OK"
 bool at(const char* cmd, unsigned long timeout) {
   Serial.print(F("[AT] "));
   Serial.println(cmd);
@@ -123,7 +115,6 @@ bool sendOn(byte link, const char* data) {
   return ok;
 }
 
-// Формує JSON за контрактом методички (schema_version, metric, числове value)
 bool post(const char* metric, const char* value, const char* unit, const char* source) {
   bool started = at("AT+CIPSTART=4,\"TCP\",\"api.mokxi\",80", 300);
 
