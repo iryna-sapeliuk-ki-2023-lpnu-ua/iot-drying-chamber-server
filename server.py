@@ -15,7 +15,7 @@ SETPOINT = 60.0
 ON_DEV = 5.0
 OFF_DEV = 4.0
 HOLD_SECONDS = 6.0  # Для прискореного сценарію SIM_SCENARIO=1 (у реалі 60.0)
-COMMAND_TTL_SECONDS = 10
+COMMAND_TTL_SECONDS = 600  # 10 хвилин
 
 
 def utc_now() -> str:
@@ -297,6 +297,7 @@ def list_commands():
         expire_old_commands(con)
         rows = con.execute("SELECT * FROM commands ORDER BY issued_at DESC").fetchall()
         return {"commands": [dict(r) for r in rows]}
+
 
 @app.get("/")
 def health():
