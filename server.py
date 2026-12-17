@@ -214,7 +214,7 @@ def get_latest(device_id: str):
         con.row_factory = sqlite3.Row
         expire_old_commands(con)
         ev = con.execute(
-            "SELECT * FROM events WHERE device_id = ? ORDER BY ts_ms DESC LIMIT 1",
+            "SELECT * FROM events WHERE device_id = ? ORDER BY received_at DESC LIMIT 1",
             (device_id,),
         ).fetchone()
         st = con.execute(
@@ -233,7 +233,14 @@ def get_events(device_id: str, limit: int = Query(30, ge=1, le=100)):
     with sqlite3.connect(DB) as con:
         con.row_factory = sqlite3.Row
         rows = con.execute(
-            "SELECT * FROM events WHERE device_id = ? ORDER BY ts_ms ASC LIMIT ?",
+            """
+            SELECT * FROM (
+                SELECT * FROM events
+                WHERE device_id = ?
+                ORDER BY received_at DESC
+                LIMIT ?
+            ) ORDER BY received_at ASC
+            """,
             (device_id, limit),
         ).fetchall()
         return {"device_id": device_id, "count": len(rows), "events": [dict(r) for r in rows]}
