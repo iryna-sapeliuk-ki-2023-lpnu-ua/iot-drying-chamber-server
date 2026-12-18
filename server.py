@@ -10,12 +10,12 @@ from pydantic import BaseModel, Field
 app = FastAPI(title="IoT Drying Chamber Server (Variant 22)")
 DB = "iot.db"
 
-# Параметри правила (Варіант 22: Сушильна камера)
 SETPOINT = 60.0
 ON_DEV = 5.0
 OFF_DEV = 4.0
-HOLD_SECONDS = 6.0  # Для прискореного сценарію SIM_SCENARIO=1 (у реалі 60.0)
-COMMAND_TTL_SECONDS = 600  # 10 хвилин
+HOLD_SECONDS = 60.0
+SEND_EVERY = 10000  
+COMMAND_TTL_SECONDS = 600  
 
 
 def utc_now() -> str:
@@ -80,7 +80,7 @@ def expire_old_commands(con: sqlite3.Connection):
     con.execute(
         """
         UPDATE commands
-        SET status = 'expired'
+        SET status = 'unknown'
         WHERE status IN ('created', 'sent') AND expires_at < ?
         """,
         (now,),
@@ -116,6 +116,10 @@ def apply_rule(con: sqlite3.Connection, event: TelemetryEvent) -> dict:
     action = None
 
     if event.metric == "temperature":
+        if dev_start_ts_ms is not None and event.ts_ms < dev_start_ts_ms:
+            deviating = False
+            dev_start_ts_ms = None
+
         dev = abs(event.value - SETPOINT)
         if dev > ON_DEV:
             if not deviating:
@@ -147,7 +151,6 @@ def apply_rule(con: sqlite3.Connection, event: TelemetryEvent) -> dict:
 
     cmd_id = create_command(con, event.device_id, action) if action else None
     return {"alarm_on": alarm_on, "action": action, "command_id": cmd_id}
-
 
 def ingest(event: TelemetryEvent, expected_metric: str):
     if event.metric != expected_metric:
@@ -287,8 +290,8 @@ def ack_command(command_id: str):
             raise HTTPException(status_code=404, detail="Command not found")
         if row[0] == "applied":
             return {"command_id": command_id, "status": "duplicate"}
-        if row[0] == "expired":
-            return {"command_id": command_id, "status": "expired"}
+        if row[0] == "unknown":
+            return {"command_id": command_id, "status": "unknown"}
         now = utc_now()
         con.execute(
             "UPDATE commands SET status = 'applied', ack_at = ? WHERE command_id = ?",
