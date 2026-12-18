@@ -1,26 +1,23 @@
 #include <SoftwareSerial.h>
 #include <Adafruit_MAX31855.h>
-#define SIM_NO_UART_BRIDGE 1    
-#define SIM_SCENARIO       1   
-Adafruit_MAX31855 sensor(13, 10, 12);   // CLK, CS, DO
+#include <math.h>
+#include <string.h>
 
-SoftwareSerial esp(6, 7);   // RX = 6, TX = 7
-const byte LED = 8;         // LED на піні 8
+#define SIM_NO_UART_BRIDGE 1 // 1 = симуляція Mokxi без мосту UART, 0 = реальне залізо (маршрут Б)
+#define SIM_SCENARIO       0 // 0 = читання з датчика MAX31855 у симуляторі/схемі
 
-const char DEVICE_ID[] = "uno1-max31855";
+Adafruit_MAX31855 sensor(13, 10, 12); // CLK, CS, DO
+
+SoftwareSerial esp(6, 7);
+
+const char DEVICE_ID[] ="uno1-max31855"; // RX = 6, TX = 7
+const byte LED = 8;  
 const float SETPOINT = 60.0, ON_DEV = 5.0, OFF_DEV = 4.0;
 
 #if SIM_SCENARIO
-const unsigned long HOLD = 60000, SEND_EVERY = 2000, RETRY_EVERY = 5000;
-const float SCENARIO[] = {
-  59.5, 60.0, 60.5, 61.2, 62.0, 61.0, 59.0, 58.5, 60.2, 61.5,
-  65.5, 66.2, 67.0, 68.4, 69.1, 70.5, 70.0, 69.2, 68.0, 67.5, 66.8, 66.0,
-  64.5, 64.0, 63.5, 62.8, 62.0, 61.2, 60.5, 60.0, 59.8, 59.5, 60.1
-};
-const byte SCENARIO_LEN = sizeof(SCENARIO) / sizeof(SCENARIO[0]);
-byte scenIdx = 0;
+const unsigned long HOLD = 60000, SEND_EVERY = 10000, RETRY_EVERY = 5000;
 #else
-const unsigned long HOLD = 60000, SEND_EVERY = 30000, RETRY_EVERY = 5000;
+const unsigned long HOLD = 60000, SEND_EVERY = 10000, RETRY_EVERY = 5000;
 #endif
 
 bool alarmOn = false, muted = false, deviating = false, reported = false, emitted = false;
@@ -32,6 +29,7 @@ bool cmdReady = false;
 char body[200];
 char req[320];
 
+// Перевіряє, чи містить command_id лише [A-Za-z0-9_-]
 bool isValidCmdId(const char* id) {
   if (!id || !id[0]) return false;
   for (byte i = 0; id[i]; i++) {
@@ -45,6 +43,7 @@ bool isValidCmdId(const char* id) {
   return true;
 }
 
+// Шукає у вхідному потоці команду GET /mute/<id>
 void listen(char c) {
   static const char key[] = "GET /mute/";
   static byte k = 0, n = 0;
@@ -59,8 +58,14 @@ void listen(char c) {
     }
     return;
   }
-  if (c == key[k]) k++; else k = (c == key[0]);
-  if (!key[k]) { cap = true; k = 0; n = 0; cmdId[0] = 0; }
+  if (c == key[k]) k++;
+  else k = (c == key[0]) ? 1 : 0;
+  if (!key[k]) {
+    cap = true;
+    k = 0;
+    n = 0;
+    cmdId[0] = 0;
+  }
 }
 
 bool waitFor(const char* token, unsigned long timeout) {
@@ -71,13 +76,15 @@ bool waitFor(const char* token, unsigned long timeout) {
       char c = esp.read();
       Serial.write(c);
       listen(c);
-      if (c == token[t]) t++; else t = (c == token[0]);
+      if (c == token[t]) t++;
+      else t = (c == token[0]) ? 1 : 0;
       if (!token[t]) return true;
     }
   }
   return false;
 }
 
+// Чесна відправка AT-команди: повертає реальний результат очікування "OK"
 bool at(const char* cmd, unsigned long timeout) {
   Serial.print(F("[AT] "));
   Serial.println(cmd);
@@ -115,6 +122,7 @@ bool sendOn(byte link, const char* data) {
   return ok;
 }
 
+// Формує JSON за контрактом методички (schema_version, metric, числове value)
 bool post(const char* metric, const char* value, const char* unit, const char* source) {
   bool started = at("AT+CIPSTART=4,\"TCP\",\"api.mokxi\",80", 300);
 
@@ -153,11 +161,17 @@ void updateRule() {
   }
   float dev = fabs(temp - SETPOINT);
   if (dev > ON_DEV) {
-    if (!deviating) { deviating = true; devStart = millis(); }
+    if (!deviating) {
+      deviating = true;
+      devStart = millis();
+    }
     if (millis() - devStart >= HOLD) alarmOn = true;
   } else {
     deviating = false;
-    if (dev <= OFF_DEV) { alarmOn = false; muted = false; }
+    if (dev <= OFF_DEV) {
+      alarmOn = false;
+      muted = false;
+    }
   }
 }
 
@@ -195,10 +209,6 @@ void setup() {
   esp.begin(9600);
   delay(2000);
 
-#if SIM_SCENARIO
-  temp = SCENARIO[0];
-#endif
-
   at("AT", 300);
   at("AT+CWMODE=1", 300);
   at("AT+CWJAP=\"Mokxi-Lab\",\"breadboard\"", 300);
@@ -228,31 +238,22 @@ void loop() {
   }
   digitalWrite(LED, alarmOn && !muted);
 
+#if SIM_NO_UART_BRIDGE
+  if (alarmOn != reported) {
+    post("alarm", alarmOn ? "1" : "0", "state", "alarm_rule");
+    reported = alarmOn; // кадр сформовано; доставка не підтверджується
+  }
+#else
   if (alarmOn != reported && millis() - lastAlarmTry >= RETRY_EVERY) {
     lastAlarmTry = millis();
     if (post("alarm", alarmOn ? "1" : "0", "state", "alarm_rule")) {
       reported = alarmOn;
     }
   }
+#endif
 
 #if SIM_SCENARIO
-  if (scenIdx < SCENARIO_LEN && millis() - lastSend >= SEND_EVERY) {
-    lastSend = millis();
-    temp = SCENARIO[scenIdx++];
-    updateRule();
-    char value[12];
-    dtostrf(temp, 1, 2, value);
-    Serial.print(F("\n[SIM "));
-    Serial.print(scenIdx);
-    Serial.print('/');
-    Serial.print(SCENARIO_LEN);
-    Serial.print(F("] Temperature: "));
-    Serial.println(value);
-    post("temperature", value, "C", "simulated");
-    if (scenIdx == SCENARIO_LEN) {
-      Serial.println(F("\n[SIM] Сценарій з 33 подій завершено."));
-    }
-  }
+  // Режим масиву вимкнено; сценарій зафіксовано в записці як план випробувань
 #else
   if (millis() - lastSend >= SEND_EVERY && !isnan(temp)) {
     lastSend = millis();
@@ -260,7 +261,7 @@ void loop() {
     dtostrf(temp, 1, 2, value);
     Serial.print(F("\nTemperature: "));
     Serial.println(value);
-    post("temperature", value, "C", "MAX31855K");
+    post("temperature", value, "C", "simulated");
   }
 #endif
 }
